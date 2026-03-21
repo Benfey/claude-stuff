@@ -1,0 +1,159 @@
+/* ===== WELCOME LAYOUT ===== */
+.content-scroll--welcome {
+  display: flex;
+  flex-direction: column;
+}
+
+.welcome-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 2rem 2.5rem 1.5rem;
+}
+
+.welcome-header {
+  flex-shrink: 0;
+  max-width: 720px;
+}
+
+.welcome-intro {
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  margin-bottom: 1.5rem;
+  max-width: 580px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+}
+
+.welcome-city {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.welcome-hint {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-dim);
+  letter-spacing: 0.04em;
+  padding-top: 1rem;
+}
+
+.welcome-hint::before {
+  content: "// ";
+  opacity: 0.5;
+}
+
+/* ===== HUD SVG ===== */
+.hud-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ===== RING DRAW-ON ANIMATION ===== */
+@keyframes hud-ring-draw {
+  from {
+    stroke-dashoffset: 800;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.25;
+  }
+}
+
+.hud-ring {
+  stroke-dasharray: 800;
+  animation: hud-ring-draw 1.5s ease-out both;
+}
+
+/* ===== CLUSTER ENTRY ===== */
+@keyframes hud-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.hud-cluster {
+  animation: hud-fade-in 0.8s ease-out both;
+  animation-delay: 0.2s;
+}
+
+.hud-cluster:nth-child(2) { animation-delay: 0.4s; }
+.hud-cluster:nth-child(3) { animation-delay: 0.6s; }
+.hud-cluster:nth-child(4) { animation-delay: 0.8s; }
+
+/* ===== BLIP POP-IN ===== */
+@keyframes hud-blip-pop {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.hud-blip {
+  animation: hud-blip-pop 0.4s ease-out both;
+  animation-delay: 1s;
+  transition: opacity 0.2s ease;
+}
+
+/* ===== FLOWING DASHES ON CONNECTIONS ===== */
+@keyframes hud-dash-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.hud-flow {
+  animation: hud-dash-flow linear infinite;
+}
+
+/* ===== DATA PANEL ===== */
+@keyframes hud-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(5px);
+  }
+  to {
+    opacity: 0.5;
+    transform: translateX(0);
+  }
+}
+
+.hud-panel {
+  animation: hud-panel-in 0.6s ease-out both;
+  animation-delay: 1.5s;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 767px) {
+  .welcome-layout {
+    padding: 1.5rem 1.25rem 1rem;
+  }
+
+  .welcome-intro {
+    font-size: 16px;
+  }
+
+  .welcome-city {
+    min-height: 250px;
+  }
+}

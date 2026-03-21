@@ -59,34 +59,7 @@ export const CONTENT: Record<string, ContentPage> = {
   welcome: {
     title: "Anton Benfey",
     subtitle: "SRE · AI Adoption · Agentic Workflows",
-    body: `
-      <p class="intro">Site Reliability Engineer driving AI adoption across engineering organizations. I build agentic workflows, experiment with AI tooling, and apply it to make SRE better.</p>
-
-      <div class="card-grid">
-        <div class="card" data-nav="sre-philosophy">
-          <div class="card-icon">⚡</div>
-          <h3>SRE</h3>
-          <p>Reliability engineering, incident response, observability, and platform work.</p>
-        </div>
-        <div class="card" data-nav="ai-strategy">
-          <div class="card-icon">🤖</div>
-          <h3>AI Adoption</h3>
-          <p>Driving org-wide AI adoption, building agentic workflows, experimenting with tooling.</p>
-        </div>
-        <div class="card" data-nav="aisre-incidents">
-          <div class="card-icon">🔮</div>
-          <h3>AI + SRE</h3>
-          <p>Where AI meets reliability — automated runbooks, intelligent incident response, toil reduction.</p>
-        </div>
-        <div class="card" data-nav="experience">
-          <div class="card-icon">📋</div>
-          <h3>Experience</h3>
-          <p>Work history and the projects that shaped how I think.</p>
-        </div>
-      </div>
-
-      <p class="hint">Open a file in the sidebar to explore. Each file is a topic.</p>
-    `,
+    body: "",
   },
   "sre-philosophy": {
     title: "SRE Philosophy",

@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { FILE_TREE, CONTENT, type FileNode } from "@/lib/content";
+import HudVisualization from "@/components/HudVisualization";
 
 const THEMES = [
   { id: "cathode", label: "Warm Cathode", color: "#d4915c" },
@@ -692,23 +693,39 @@ export default function Home() {
             </div>
 
             <div
-              className="content-scroll flex-1 overflow-y-auto"
+              className={`content-scroll flex-1 overflow-y-auto ${activeFile === "welcome" ? "content-scroll--welcome" : ""}`}
               onClick={handleContentClick}
             >
-              <div className="content-inner">
-                {activeContent && (
-                  <>
+              {activeFile === "welcome" && activeContent ? (
+                <div className="welcome-layout">
+                  <div className="welcome-header">
                     <h1 className="content-title">{activeContent.title}</h1>
                     {activeContent.subtitle && (
                       <p className="content-subtitle">{activeContent.subtitle}</p>
                     )}
-                    <div
-                      className="content-body"
-                      dangerouslySetInnerHTML={{ __html: activeContent.body }}
-                    />
-                  </>
-                )}
-              </div>
+                    <p className="welcome-intro">Site Reliability Engineer driving AI adoption across engineering organizations. I build agentic workflows, experiment with AI tooling, and apply it to make SRE better.</p>
+                  </div>
+                  <div className="welcome-city">
+                    <HudVisualization fileTree={FILE_TREE} onSelect={openFile} />
+                  </div>
+                  <p className="welcome-hint">Open a file in the sidebar to explore. Each file is a topic.</p>
+                </div>
+              ) : (
+                <div className="content-inner">
+                  {activeContent && (
+                    <>
+                      <h1 className="content-title">{activeContent.title}</h1>
+                      {activeContent.subtitle && (
+                        <p className="content-subtitle">{activeContent.subtitle}</p>
+                      )}
+                      <div
+                        className="content-body"
+                        dangerouslySetInnerHTML={{ __html: activeContent.body }}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </main>
 
