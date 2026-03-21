@@ -1,356 +1,901 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { FILE_TREE, CONTENT, type FileNode } from "@/lib/content";
 
-const palette = {
-  accent: "#bef264",
-  accentBright: "#d9f99d",
-  accentDim: "#3d5a1a",
-  glow: "132,204,22",
-  bg: "#060804",
-};
+const THEMES = [
+  { id: "cathode", label: "Warm Cathode", color: "#d4915c" },
+  { id: "arctic", label: "Arctic Steel", color: "#5aaed4" },
+  { id: "obsidian", label: "Obsidian Lime", color: "#bef264" },
+  { id: "violet", label: "Midnight Violet", color: "#b07ce8" },
+  { id: "blood", label: "Blood Moon", color: "#e85c5c" },
+  { id: "copper", label: "Copper Patina", color: "#4ec9a0" },
+  { id: "solar", label: "Solar Flare", color: "#f0a030" },
+  { id: "mono", label: "Mono", color: "#c0c0c0" },
+] as const;
+
+type ThemeId = (typeof THEMES)[number]["id"];
+
+interface VFSNode {
+  type: "file" | "dir";
+  content?: string; // file content for cat
+  children?: Record<string, VFSNode>;
+}
+
+function buildVFS(): VFSNode {
+  const root: VFSNode = {
+    type: "dir",
+    children: {
+      "skills.txt": {
+        type: "file",
+        content:
+          "Site Reliability Engineering\nAI Adoption & Strategy\nAgentic Workflows\nPlatform Engineering\nIncident Response",
+      },
+    },
+  };
+
+  function addNode(parent: VFSNode, node: FileNode) {
+    if (node.type === "folder") {
+      const dir: VFSNode = { type: "dir", children: {} };
+      parent.children![node.name] = dir;
+      node.children?.forEach((child) => addNode(dir, child));
+    } else {
+      const page = node.id ? CONTENT[node.id] : null;
+      parent.children![node.name] = {
+        type: "file",
+        content: page
+          ? `${page.title}${page.subtitle ? "\n" + page.subtitle : ""}`
+          : "",
+      };
+    }
+  }
+
+  const treeRoot = FILE_TREE[0];
+  if (treeRoot?.children) {
+    treeRoot.children.forEach((child) => addNode(root, child));
+  }
+
+  return root;
+}
+
+function resolvePath(
+  vfs: VFSNode,
+  cwd: string[],
+  path: string
+): { node: VFSNode; resolved: string[] } | null {
+  let segments: string[];
+  if (path.startsWith("/") || path.startsWith("~")) {
+    segments = path.replace(/^~?\/?/, "").split("/").filter(Boolean);
+  } else {
+    segments = [...cwd, ...path.split("/").filter(Boolean)];
+  }
+
+  // Resolve . and ..
+  const resolved: string[] = [];
+  for (const seg of segments) {
+    if (seg === ".") continue;
+    if (seg === "..") {
+      resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+
+  let current = vfs;
+  for (const seg of resolved) {
+    if (current.type !== "dir" || !current.children?.[seg]) return null;
+    current = current.children[seg];
+  }
+
+  return { node: current, resolved };
+}
+
+const COMMANDS = ["help", "ls", "cd", "pwd", "cat", "whoami", "uptime", "theme", "clear"];
+
+function getCompletions(
+  input: string,
+  vfs: VFSNode,
+  cwd: string[]
+): { completions: string[]; replaceFrom: number } {
+  const trimmed = input.trimStart();
+  const parts = trimmed.split(/\s+/);
+
+  // Completing a command (first word)
+  if (parts.length <= 1) {
+    const partial = parts[0]?.toLowerCase() || "";
+    const matches = COMMANDS.filter((c) => c.startsWith(partial) && c !== partial);
+    return { completions: matches, replaceFrom: input.length - partial.length };
+  }
+
+  // Completing a path argument
+  const cmd = parts[0].toLowerCase();
+  if (!["ls", "cd", "cat"].includes(cmd)) return { completions: [], replaceFrom: 0 };
+
+  const argRaw = parts.slice(1).join(" ");
+  const lastSlash = argRaw.lastIndexOf("/");
+  let dirPart: string;
+  let partial: string;
+
+  if (lastSlash === -1) {
+    dirPart = ".";
+    partial = argRaw;
+  } else {
+    dirPart = argRaw.slice(0, lastSlash) || "/";
+    partial = argRaw.slice(lastSlash + 1);
+  }
+
+  const resolved = resolvePath(vfs, cwd, dirPart);
+  if (!resolved || resolved.node.type !== "dir") return { completions: [], replaceFrom: 0 };
+
+  const entries = Object.keys(resolved.node.children || {});
+  const matches = entries.filter((name) => name.startsWith(partial) && name !== partial);
+
+  // For cd, only show directories
+  const filtered =
+    cmd === "cd"
+      ? matches.filter((name) => resolved.node.children![name].type === "dir")
+      : matches;
+
+  const completions = filtered.map((name) => {
+    const isDir = resolved.node.children![name].type === "dir";
+    const prefix = lastSlash === -1 ? "" : argRaw.slice(0, lastSlash + 1);
+    return prefix + name + (isDir ? "/" : "");
+  });
+
+  const replaceFrom = input.length - argRaw.length;
+  return { completions, replaceFrom };
+}
+
+function longestCommonPrefix(strings: string[]): string {
+  if (strings.length === 0) return "";
+  let prefix = strings[0];
+  for (let i = 1; i < strings.length; i++) {
+    while (!strings[i].startsWith(prefix)) {
+      prefix = prefix.slice(0, -1);
+    }
+  }
+  return prefix;
+}
+
+interface TerminalLine {
+  type: "input" | "output";
+  text: string;
+  color?: "dir" | "error" | "accent" | "muted";
+  cwd?: string; // stored on input lines for prompt display
+}
 
 export default function Home() {
+  const [activeFile, setActiveFile] = useState("welcome");
+  const [openTabs, setOpenTabs] = useState<string[]>(["welcome"]);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
+    new Set(["anton-benfey"])
+  );
+
+  // Theme state
+  const [theme, setTheme] = useState<ThemeId>("cathode");
+
+  // Theme picker state
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const themePickerRef = useRef<HTMLDivElement>(null);
+
+  // Mobile sidebar state
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Resizable panel widths
+  const [sidebarWidth, setSidebarWidth] = useState(280);
+  const [terminalWidth, setTerminalWidth] = useState(600);
+  const draggingRef = useRef<"sidebar" | "terminal" | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Terminal state
+  const [terminalCwd, setTerminalCwd] = useState<string[]>([]);
+  const [terminalHistory, setTerminalHistory] = useState<TerminalLine[]>([
+    { type: "input", text: "whoami", cwd: "~" },
+    { type: "output", text: "Anton Benfey" },
+    { type: "output", text: "SRE @ Cvent" },
+    { type: "input", text: "cat skills.txt", cwd: "~" },
+    { type: "output", text: "Site Reliability Engineering" },
+    { type: "output", text: "AI Adoption & Strategy" },
+    { type: "output", text: "Agentic Workflows" },
+    { type: "output", text: "Platform Engineering" },
+    { type: "output", text: "Incident Response" },
+    { type: "input", text: "uptime", cwd: "~" },
+    { type: "output", text: "3+ years driving AI adoption" },
+  ]);
+  const [terminalInput, setTerminalInput] = useState("");
+  const terminalBodyRef = useRef<HTMLDivElement>(null);
+  const vfs = useRef(buildVFS());
+
+  // Load theme from localStorage on mount
+  useEffect(() => {
+    const saved = localStorage.getItem("portfolio-theme") as ThemeId | null;
+    if (saved && THEMES.some((t) => t.id === saved)) {
+      setTheme(saved);
+    }
+  }, []);
+
+  // Apply theme to <html>
+  useEffect(() => {
+    const html = document.documentElement;
+    if (theme === "cathode") {
+      html.removeAttribute("data-theme");
+    } else {
+      html.setAttribute("data-theme", theme);
+    }
+    localStorage.setItem("portfolio-theme", theme);
+  }, [theme]);
+
+  // Auto-scroll terminal
+  useEffect(() => {
+    if (terminalBodyRef.current) {
+      terminalBodyRef.current.scrollTop = terminalBodyRef.current.scrollHeight;
+    }
+  }, [terminalHistory]);
+
+  // Close theme picker on click outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (
+        themePickerRef.current &&
+        !themePickerRef.current.contains(e.target as Node)
+      ) {
+        setThemePickerOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Resize drag handling
+  useEffect(() => {
+    function onMouseMove(e: MouseEvent) {
+      if (!draggingRef.current || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+
+      if (draggingRef.current === "sidebar") {
+        const newWidth = Math.min(Math.max(e.clientX - rect.left, 160), 500);
+        setSidebarWidth(newWidth);
+      } else {
+        const newWidth = Math.min(Math.max(rect.right - e.clientX, 200), 600);
+        setTerminalWidth(newWidth);
+      }
+    }
+
+    function onMouseUp() {
+      if (draggingRef.current) {
+        draggingRef.current = null;
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        document.querySelectorAll(".resize-handle--active").forEach((el) => {
+          el.classList.remove("resize-handle--active");
+        });
+      }
+    }
+
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+    return () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  const startResize = useCallback(
+    (panel: "sidebar" | "terminal", e: React.MouseEvent) => {
+      e.preventDefault();
+      draggingRef.current = panel;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      (e.currentTarget as HTMLElement).classList.add("resize-handle--active");
+    },
+    []
+  );
+
+  const cycleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const idx = THEMES.findIndex((t) => t.id === prev);
+      return THEMES[(idx + 1) % THEMES.length].id;
+    });
+  }, []);
+
+  const openFile = useCallback(
+    (id: string) => {
+      setActiveFile(id);
+      if (!openTabs.includes(id)) {
+        setOpenTabs((prev) => [...prev, id]);
+      }
+      setSidebarOpen(false);
+    },
+    [openTabs]
+  );
+
+  const closeTab = useCallback(
+    (id: string, e: React.MouseEvent) => {
+      e.stopPropagation();
+      const newTabs = openTabs.filter((t) => t !== id);
+      if (newTabs.length === 0) {
+        setOpenTabs(["welcome"]);
+        setActiveFile("welcome");
+      } else {
+        setOpenTabs(newTabs);
+        if (activeFile === id) setActiveFile(newTabs[newTabs.length - 1]);
+      }
+    },
+    [openTabs, activeFile]
+  );
+
+  const toggleFolder = useCallback((path: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const activeContent = CONTENT[activeFile];
+
+  const handleContentClick = useCallback(
+    (e: React.MouseEvent) => {
+      const target = (e.target as HTMLElement).closest("[data-nav]");
+      if (target) {
+        const navId = target.getAttribute("data-nav");
+        if (navId && CONTENT[navId]) openFile(navId);
+      }
+    },
+    [openFile]
+  );
+
+  // Terminal command handler
+  const handleTerminalCommand = useCallback(
+    (cmd: string) => {
+      const trimmed = cmd.trim();
+      if (!trimmed) return;
+
+      const cwdStr = "~" + (terminalCwd.length ? "/" + terminalCwd.join("/") : "");
+      const newLines: TerminalLine[] = [{ type: "input", text: trimmed, cwd: cwdStr }];
+      const out = (text: string, color?: TerminalLine["color"]) =>
+        newLines.push({ type: "output", text, color });
+      const err = (text: string) => out(text, "error");
+
+      const parts = trimmed.split(/\s+/);
+      const command = parts[0].toLowerCase();
+      const arg = parts.slice(1).join(" ");
+
+      switch (command) {
+        case "help":
+          out("Available commands:", "muted");
+          out("  help          show this message");
+          out("  ls [dir]      list directory contents");
+          out("  cd <dir>      change directory");
+          out("  pwd           print working directory");
+          out("  cat <file>    read a file");
+          out("  whoami        who is this");
+          out("  uptime        how long");
+          out("  theme         cycle theme palette");
+          out("  clear         clear terminal");
+          break;
+
+        case "ls": {
+          const target = resolvePath(vfs.current, terminalCwd, arg || ".");
+          if (!target) {
+            err(`ls: ${arg}: No such file or directory`);
+            break;
+          }
+          if (target.node.type === "file") {
+            out(arg);
+            break;
+          }
+          const entries = Object.entries(target.node.children || {});
+          for (const [name, node] of entries) {
+            if (node.type === "dir") {
+              out(name + "/", "dir");
+            } else {
+              out(name);
+            }
+          }
+          break;
+        }
+
+        case "cd": {
+          if (!arg || arg === "~" || arg === "/") {
+            setTerminalCwd([]);
+            break;
+          }
+          const target = resolvePath(vfs.current, terminalCwd, arg);
+          if (!target) {
+            err(`cd: ${arg}: No such file or directory`);
+            break;
+          }
+          if (target.node.type !== "dir") {
+            err(`cd: ${arg}: Not a directory`);
+            break;
+          }
+          setTerminalCwd(target.resolved);
+          break;
+        }
+
+        case "pwd":
+          out("~" + (terminalCwd.length ? "/" + terminalCwd.join("/") : ""));
+          break;
+
+        case "cat": {
+          if (!arg) {
+            err("usage: cat <filename>");
+            break;
+          }
+          const target = resolvePath(vfs.current, terminalCwd, arg);
+          if (!target) {
+            err(`cat: ${arg}: No such file or directory`);
+            break;
+          }
+          if (target.node.type === "dir") {
+            err(`cat: ${arg}: Is a directory`);
+            break;
+          }
+          (target.node.content || "").split("\n").forEach((line) => out(line));
+          break;
+        }
+
+        case "whoami":
+          out("Anton Benfey");
+          out("SRE @ Cvent", "muted");
+          break;
+
+        case "uptime":
+          out("3+ years driving AI adoption");
+          break;
+
+        case "theme":
+          cycleTheme();
+          out("Theme cycled.", "accent");
+          break;
+
+        case "clear":
+          setTerminalHistory([]);
+          setTerminalInput("");
+          return;
+
+        default:
+          err(`command not found: ${command}`);
+          out("Type 'help' for available commands.", "muted");
+      }
+
+      setTerminalHistory((prev) => [...prev, ...newLines]);
+      setTerminalInput("");
+    },
+    [cycleTheme, terminalCwd]
+  );
+
+  // Inline suggestion
+  const suggestion = useMemo(() => {
+    if (!terminalInput) return "";
+    const { completions, replaceFrom } = getCompletions(
+      terminalInput,
+      vfs.current,
+      terminalCwd
+    );
+    if (completions.length === 1) {
+      return completions[0].slice(terminalInput.length - replaceFrom);
+    }
+    if (completions.length > 1) {
+      const prefix = longestCommonPrefix(completions);
+      const rest = prefix.slice(terminalInput.length - replaceFrom);
+      if (rest) return rest;
+    }
+    return "";
+  }, [terminalInput, terminalCwd]);
+
+  const handleTerminalKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        handleTerminalCommand(terminalInput);
+        return;
+      }
+
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const { completions, replaceFrom } = getCompletions(
+          terminalInput,
+          vfs.current,
+          terminalCwd
+        );
+
+        if (completions.length === 1) {
+          setTerminalInput(
+            terminalInput.slice(0, replaceFrom) + completions[0]
+          );
+        } else if (completions.length > 1) {
+          const prefix = longestCommonPrefix(completions);
+          const currentArg = terminalInput.slice(replaceFrom);
+          if (prefix.length > currentArg.length) {
+            setTerminalInput(terminalInput.slice(0, replaceFrom) + prefix);
+          } else {
+            // Show all options in terminal
+            const cwdStr = "~" + (terminalCwd.length ? "/" + terminalCwd.join("/") : "");
+            setTerminalHistory((prev) => [
+              ...prev,
+              { type: "input", text: terminalInput, cwd: cwdStr },
+              ...completions.map((c) => ({
+                type: "output" as const,
+                text: c,
+                color: c.endsWith("/") ? ("dir" as const) : undefined,
+              })),
+            ]);
+          }
+        }
+      }
+    },
+    [terminalInput, handleTerminalCommand, terminalCwd]
+  );
+
+  const currentTheme =
+    THEMES.find((t) => t.id === theme) ?? THEMES[0];
+
+  const cwdDisplay = "~" + (terminalCwd.length ? "/" + terminalCwd.join("/") : "");
+
+  // Counts for sidebar footer
+  const fileCounts = useMemo(() => {
+    let files = 0;
+    let folders = 0;
+    function count(nodes: FileNode[]) {
+      for (const n of nodes) {
+        if (n.type === "folder") {
+          folders++;
+          if (n.children) count(n.children);
+        } else {
+          files++;
+        }
+      }
+    }
+    count(FILE_TREE);
+    return { files, folders };
+  }, []);
+
   return (
-    <div
-      className="relative min-h-screen overflow-hidden"
-      style={{
-        background: `radial-gradient(ellipse at 50% 0%, #1a1f0a 0%, #0d0f06 35%, ${palette.bg} 100%)`,
-      }}
-    >
-      {/* Ambient orbs */}
-      <div
-        className="absolute w-[700px] h-[700px] rounded-full blur-[180px] opacity-15"
-        style={{
-          background: `radial-gradient(circle, rgba(${palette.glow}, 0.6), transparent 70%)`,
-          top: "-15%",
-          left: "30%",
-          animation: "float1 20s ease-in-out infinite",
-        }}
-      />
-      <div
-        className="absolute w-[500px] h-[500px] rounded-full blur-[140px] opacity-10"
-        style={{
-          background: `radial-gradient(circle, rgba(${palette.glow}, 0.5), transparent 70%)`,
-          bottom: "5%",
-          right: "5%",
-          animation: "float2 25s ease-in-out infinite",
-        }}
-      />
-      <div
-        className="absolute w-[300px] h-[300px] rounded-full blur-[100px] opacity-8"
-        style={{
-          background: `radial-gradient(circle, rgba(163,163,40,0.4), transparent 60%)`,
-          top: "40%",
-          left: "10%",
-          animation: "float3 18s ease-in-out infinite",
-        }}
-      />
-
-      {/* Nav bar */}
-      <nav
-        className="relative z-20 flex items-center justify-between px-10 py-6"
-        style={{ borderBottom: `1px solid rgba(${palette.glow}, 0.08)` }}
-      >
-        <div className="flex items-center gap-3">
-          <div
-            className="w-2.5 h-2.5 rounded-full"
-            style={{
-              background: palette.accent,
-              boxShadow: `0 0 10px rgba(${palette.glow}, 0.6)`,
-            }}
-          />
-          <span
-            className="text-sm font-mono tracking-[0.3em] uppercase"
-            style={{ color: palette.accentDim }}
+    <div className="window-outer">
+      <div className="window-inner">
+        {/* Title Bar */}
+        <div className="panel-header title-bar">
+          <button
+            className="hamburger"
+            onClick={() => setSidebarOpen((p) => !p)}
+            aria-label="Toggle sidebar"
           >
-            Claude Stuff
-          </span>
-        </div>
-        <div className="flex gap-8">
-          {["About", "Work", "Contact"].map((item) => (
-            <NavLink key={item} label={item} />
-          ))}
-        </div>
-      </nav>
-
-      {/* Hero */}
-      <div className="relative z-10 max-w-6xl mx-auto px-10 pt-28 pb-20">
-        <p
-          className="text-[11px] font-mono tracking-[0.5em] uppercase mb-8"
-          style={{ color: palette.accentDim }}
-        >
-          Obsidian Lime
-        </p>
-        <h1
-          className="text-7xl font-extralight tracking-tight leading-[1.05] mb-6"
-          style={{ color: palette.accent }}
-        >
-          Volcanic glass
-          <br />
-          catching{" "}
-          <span
-            className="font-bold"
-            style={{
-              color: palette.accentBright,
-              filter: `drop-shadow(0 0 20px rgba(${palette.glow}, 0.4))`,
-            }}
-          >
-            sharp light
-          </span>
-          <br />
-          at its edges.
-        </h1>
-        <p
-          className="text-lg max-w-lg leading-relaxed mb-12"
-          style={{ color: `rgba(${palette.glow}, 0.4)` }}
-        >
-          Near-black surfaces with lime and gold refractions. Light only exists where glass fractures.
-        </p>
-
-        {/* CTA buttons */}
-        <div className="flex gap-4 mb-24">
-          <GlassButton label="Get Started" primary />
-          <GlassButton label="Learn More" />
-        </div>
-
-        {/* Glass cards grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <GlassCard
-            title="Refraction"
-            description="Light bends through obsidian layers, splitting into lime and gold spectra at every edge."
-            icon="◇"
-          />
-          <GlassCard
-            title="Depth"
-            description="Stacked translucent planes create parallax. Each surface reveals and conceals in equal measure."
-            icon="◈"
-          />
-          <GlassCard
-            title="Fracture"
-            description="Where glass meets glass, bright seams form. Imperfection becomes illumination."
-            icon="◆"
-          />
-        </div>
-      </div>
-
-      {/* Feature section */}
-      <div className="relative z-10 max-w-6xl mx-auto px-10 py-20">
-        <div
-          className="rounded-2xl overflow-hidden relative"
-          style={{
-            background: `linear-gradient(135deg, rgba(${palette.glow}, 0.06), rgba(${palette.glow}, 0.02))`,
-            border: `1px solid rgba(${palette.glow}, 0.1)`,
-            backdropFilter: "blur(30px)",
-          }}
-        >
-          {/* Top edge glow */}
-          <div
-            className="absolute top-0 left-[5%] right-[5%] h-px"
-            style={{
-              background: `linear-gradient(90deg, transparent, rgba(${palette.glow}, 0.3), transparent)`,
-              boxShadow: `0 0 20px 2px rgba(${palette.glow}, 0.15)`,
-            }}
-          />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-0">
-            {/* Left - text content */}
-            <div className="p-12 flex flex-col justify-center">
-              <span
-                className="text-[10px] font-mono tracking-[0.4em] uppercase mb-6"
-                style={{ color: palette.accentDim }}
-              >
-                The Surface
+            {sidebarOpen ? "✕" : "☰"}
+          </button>
+          <span className="title-bar-left">
+            {activeContent && (
+              <span className="title-breadcrumb">
+                <span className="title-breadcrumb-dim">anton-benfey</span>
+                <span className="title-breadcrumb-sep">/</span>
+                <span>{activeContent.title}</span>
               </span>
-              <h2
-                className="text-4xl font-extralight tracking-tight mb-4 leading-tight"
-                style={{ color: palette.accent }}
-              >
-                Built on
-                <br />
-                <span className="font-bold" style={{ color: palette.accentBright }}>
-                  darkness.
-                </span>
-              </h2>
-              <p
-                className="text-sm leading-relaxed max-w-sm"
-                style={{ color: `rgba(${palette.glow}, 0.4)` }}
-              >
-                Every element emerges from near-black depths. The background isn&apos;t empty — it&apos;s obsidian, absorbing everything except what the glass chooses to reveal.
-              </p>
-            </div>
-            {/* Right - glass demo */}
-            <div
-              className="p-12 relative"
-              style={{ borderLeft: `1px solid rgba(${palette.glow}, 0.08)` }}
+            )}
+          </span>
+          <span className="title-bar-center">anton-benfey : portfolio</span>
+          <div className="theme-picker" ref={themePickerRef}>
+            <button
+              className="theme-picker-trigger"
+              onClick={() => setThemePickerOpen((p) => !p)}
             >
-              <div className="space-y-4">
-                {[1, 0.7, 0.45, 0.25, 0.12].map((intensity, i) => (
-                  <div
-                    key={i}
-                    className="h-12 rounded-lg flex items-center px-5"
-                    style={{
-                      background: `rgba(${palette.glow}, ${intensity * 0.08})`,
-                      border: `1px solid rgba(${palette.glow}, ${intensity * 0.25})`,
-                      boxShadow:
-                        i === 0
-                          ? `inset 0 1px 0 rgba(${palette.glow}, 0.15), 0 0 20px -5px rgba(${palette.glow}, 0.15)`
-                          : "none",
+              <span
+                className="theme-picker-dot"
+                style={{
+                  background: currentTheme.color,
+                  boxShadow: `0 0 6px ${currentTheme.color}80`,
+                }}
+              />
+              <span>{currentTheme.label}</span>
+            </button>
+            {themePickerOpen && (
+              <div className="theme-picker-dropdown">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    className={`theme-picker-option ${t.id === theme ? "theme-picker-option--active" : ""}`}
+                    onClick={() => {
+                      setTheme(t.id);
+                      setThemePickerOpen(false);
                     }}
                   >
                     <span
-                      className="text-xs font-mono"
-                      style={{ color: `rgba(${palette.glow}, ${0.2 + intensity * 0.5})` }}
-                    >
-                      opacity: {Math.round(intensity * 100)}%
-                    </span>
-                  </div>
+                      className="theme-picker-swatch"
+                      style={{
+                        background: t.color,
+                        boxShadow:
+                          t.id === theme
+                            ? `0 0 6px ${t.color}80`
+                            : "none",
+                      }}
+                    />
+                    {t.label}
+                  </button>
                 ))}
               </div>
-            </div>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* Footer */}
-      <footer
-        className="relative z-10 px-10 py-8 flex items-center justify-between"
-        style={{ borderTop: `1px solid rgba(${palette.glow}, 0.06)` }}
-      >
-        <span
-          className="text-xs font-mono tracking-wider"
-          style={{ color: `rgba(${palette.glow}, 0.2)` }}
-        >
-          Obsidian Lime — Claude Stuff
-        </span>
-        <div className="flex gap-6">
-          {["GitHub", "Twitter", "Discord"].map((item) => (
-            <span
-              key={item}
-              className="text-xs font-mono tracking-wider cursor-pointer hover:opacity-100 transition-opacity"
-              style={{ color: `rgba(${palette.glow}, 0.25)` }}
+        {/* Main Layout */}
+        <div className="flex flex-1 overflow-hidden" ref={containerRef}>
+          {/* Mobile Overlay */}
+          <div
+            className={`sidebar-overlay ${sidebarOpen ? "sidebar-overlay--visible" : ""}`}
+            onClick={() => setSidebarOpen(false)}
+          />
+
+          {/* Sidebar */}
+          <aside
+            className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`}
+            style={{ width: sidebarWidth }}
+          >
+            <div className="panel-header sidebar-header">Explorer</div>
+            <div className="flex-1 overflow-y-auto px-2 pb-4">
+              {FILE_TREE.map((node) => (
+                <TreeNode
+                  key={node.name}
+                  node={node}
+                  path={node.name}
+                  depth={0}
+                  expandedFolders={expandedFolders}
+                  toggleFolder={toggleFolder}
+                  activeFile={activeFile}
+                  openFile={openFile}
+                />
+              ))}
+            </div>
+            <div className="sidebar-footer">
+              <span>{fileCounts.files} files, {fileCounts.folders} folders</span>
+              <a
+                href="https://github.com/Benfey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sidebar-footer-link"
+              >
+                GitHub ↗
+              </a>
+            </div>
+          </aside>
+
+          {/* Sidebar Resize Handle */}
+          <div
+            className="resize-handle resize-handle--sidebar"
+            onMouseDown={(e) => startResize("sidebar", e)}
+          />
+
+          {/* Content Area */}
+          <main className="flex-1 flex flex-col overflow-hidden">
+            <div className="tab-bar">
+              {openTabs.map((tabId) => {
+                const tabContent = CONTENT[tabId];
+                const isActive = tabId === activeFile;
+                return (
+                  <button
+                    key={tabId}
+                    className={`tab ${isActive ? "tab--active" : ""}`}
+                    onClick={() => setActiveFile(tabId)}
+                  >
+                    <span className="tab-dot" />
+                    {tabContent?.title || tabId}
+                    {openTabs.length > 1 && (
+                      <span
+                        className="tab-close"
+                        onClick={(e) => closeTab(tabId, e)}
+                      >
+                        ×
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              className="content-scroll flex-1 overflow-y-auto"
+              onClick={handleContentClick}
             >
-              {item}
-            </span>
-          ))}
+              <div className="content-inner">
+                {activeContent && (
+                  <>
+                    <h1 className="content-title">{activeContent.title}</h1>
+                    {activeContent.subtitle && (
+                      <p className="content-subtitle">{activeContent.subtitle}</p>
+                    )}
+                    <div
+                      className="content-body"
+                      dangerouslySetInnerHTML={{ __html: activeContent.body }}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          </main>
+
+          {/* Terminal Resize Handle */}
+          <div
+            className="resize-handle resize-handle--terminal"
+            onMouseDown={(e) => startResize("terminal", e)}
+          />
+
+          {/* Terminal Panel */}
+          <aside className="terminal-panel" style={{ width: terminalWidth }}>
+            <div className="panel-header" style={{ gap: "12px" }}>
+              <span className="terminal-header-dot" />
+              Terminal
+            </div>
+            <div
+              ref={terminalBodyRef}
+              className="flex-1 overflow-y-auto"
+              style={{ padding: "1.25rem 1.5rem" }}
+            >
+              <div className="terminal-body">
+                {(() => {
+                  const blocks: React.ReactNode[][] = [];
+                  let current: React.ReactNode[] = [];
+                  terminalHistory.forEach((line, i) => {
+                    if (line.type === "input") {
+                      if (current.length > 0) blocks.push(current);
+                      current = [
+                        <div key={i} className="terminal-prompt-line">
+                          <span className="terminal-user">anton</span>
+                          <span className="terminal-sep">@</span>
+                          <span className="terminal-path">portfolio</span>
+                          <span className="terminal-sep">:</span>
+                          <span className="terminal-path">{line.cwd || "~"}</span>
+                          <span className="terminal-dollar">$</span>
+                          <span className="terminal-cmd">{line.text}</span>
+                        </div>,
+                      ];
+                    } else {
+                      current.push(
+                        <div key={i} className={`terminal-output${line.color ? ` terminal-output--${line.color}` : ""}`}>{line.text}</div>
+                      );
+                    }
+                  });
+                  if (current.length > 0) blocks.push(current);
+                  return blocks.map((block, idx) => (
+                    <div className="terminal-block" key={idx}>{block}</div>
+                  ));
+                })()}
+              </div>
+            </div>
+            <div className="terminal-input-bar">
+              <span className="terminal-user">anton</span>
+              <span className="terminal-sep">@</span>
+              <span className="terminal-path">portfolio</span>
+              <span className="terminal-sep">:</span>
+              <span className="terminal-path">{cwdDisplay}</span>
+              <span className="terminal-dollar">$</span>
+              <div className="terminal-input-wrap">
+                <input
+                  type="text"
+                  placeholder="type a command..."
+                  className="terminal-input"
+                  value={terminalInput}
+                  onChange={(e) => setTerminalInput(e.target.value)}
+                  onKeyDown={handleTerminalKeyDown}
+                />
+                {suggestion && (
+                  <span className="terminal-ghost">
+                    <span className="terminal-ghost-hidden">{terminalInput}</span>
+                    <span className="terminal-ghost-text">{suggestion}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </aside>
         </div>
-      </footer>
+
+        {/* Status Bar */}
+        <div className="status-bar">
+          <span className="status-bar-left">
+            {activeContent && (
+              <>
+                <span className="status-item status-item--accent">
+                  {activeContent.subtitle || activeContent.title}
+                </span>
+                <span className="status-sep">|</span>
+              </>
+            )}
+            <span className="status-item">{openTabs.length} open</span>
+          </span>
+          <span className="status-bar-right">
+            <span className="status-item">UTF-8</span>
+            <span className="status-sep">|</span>
+            <span className="status-item">{currentTheme.label}</span>
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
 
-function NavLink({ label }: { label: string }) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <span
-      className="text-xs font-mono tracking-[0.2em] uppercase cursor-pointer transition-all duration-300"
-      style={{
-        color: hovered ? palette.accent : palette.accentDim,
-        textShadow: hovered ? `0 0 12px rgba(${palette.glow}, 0.4)` : "none",
-      }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {label}
-    </span>
-  );
-}
-
-function GlassButton({ label, primary }: { label: string; primary?: boolean }) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      className="relative px-8 py-3.5 rounded-lg text-[13px] font-medium tracking-wider uppercase transition-all duration-500 cursor-pointer overflow-hidden"
-      style={{
-        background: primary
-          ? hovered
-            ? `rgba(${palette.glow}, 0.25)`
-            : `rgba(${palette.glow}, 0.12)`
-          : hovered
-            ? `rgba(${palette.glow}, 0.08)`
-            : "transparent",
-        border: `1px solid rgba(${palette.glow}, ${primary ? (hovered ? 0.6 : 0.35) : hovered ? 0.25 : 0.12})`,
-        color: hovered ? palette.accentBright : palette.accent,
-        boxShadow: hovered
-          ? `0 0 30px -5px rgba(${palette.glow}, ${primary ? 0.35 : 0.15})`
-          : "none",
-      }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      <div
-        className="absolute bottom-0 left-[15%] right-[15%] h-px transition-opacity duration-500"
-        style={{
-          background: `linear-gradient(90deg, transparent, rgba(${palette.glow}, 0.5), transparent)`,
-          opacity: hovered ? 1 : 0,
-        }}
-      />
-      {label}
-    </button>
-  );
-}
-
-function GlassCard({
-  title,
-  description,
-  icon,
+function TreeNode({
+  node,
+  path,
+  depth,
+  expandedFolders,
+  toggleFolder,
+  activeFile,
+  openFile,
 }: {
-  title: string;
-  description: string;
-  icon: string;
+  node: FileNode;
+  path: string;
+  depth: number;
+  expandedFolders: Set<string>;
+  toggleFolder: (path: string) => void;
+  activeFile: string;
+  openFile: (id: string) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <div
-      className="rounded-xl relative overflow-hidden transition-all duration-600 cursor-pointer p-7"
-      style={{
-        background: `linear-gradient(135deg, rgba(${palette.glow}, ${hovered ? 0.1 : 0.04}), rgba(${palette.glow}, ${hovered ? 0.03 : 0.01}))`,
-        border: `1px solid rgba(${palette.glow}, ${hovered ? 0.3 : 0.1})`,
-        backdropFilter: "blur(20px) saturate(1.5)",
-        boxShadow: hovered
-          ? `0 0 60px -15px rgba(${palette.glow}, 0.2), inset 0 0 40px -20px rgba(${palette.glow}, 0.08)`
-          : "none",
-        transform: hovered ? "translateY(-2px)" : "translateY(0)",
-      }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* Top edge */}
-      <div
-        className="absolute top-0 left-[8%] right-[8%] h-px transition-all duration-500"
-        style={{
-          background: `linear-gradient(90deg, transparent, rgba(${palette.glow}, ${hovered ? 0.5 : 0.15}), transparent)`,
-          boxShadow: hovered ? `0 0 12px 1px rgba(${palette.glow}, 0.25)` : "none",
-        }}
-      />
-      {/* Left edge */}
-      <div
-        className="absolute top-0 left-0 bottom-0 w-px"
-        style={{
-          background: `linear-gradient(180deg, rgba(${palette.glow}, ${hovered ? 0.35 : 0.1}), transparent 70%)`,
-        }}
-      />
+  const isFolder = node.type === "folder";
+  const isExpanded = expandedFolders.has(path);
+  const isActive = node.id === activeFile;
 
-      <span
-        className="text-2xl mb-5 block transition-all duration-500"
-        style={{
-          filter: hovered ? `drop-shadow(0 0 8px rgba(${palette.glow}, 0.6))` : "none",
-          color: palette.accent,
+  const icon = isFolder
+    ? null
+    : node.icon || "☰";
+
+  return (
+    <>
+      <button
+        className={`tree-item ${isActive ? "tree-item--active" : ""}`}
+        style={{ paddingLeft: `${12 + depth * 20}px` }}
+        onClick={() => {
+          if (isFolder) toggleFolder(path);
+          else if (node.id) openFile(node.id);
         }}
       >
-        {icon}
-      </span>
-      <h3
-        className="text-lg font-semibold tracking-tight mb-3 transition-colors duration-500"
-        style={{ color: hovered ? palette.accentBright : palette.accent }}
-      >
-        {title}
-      </h3>
-      <p
-        className="text-[13px] leading-relaxed"
-        style={{ color: `rgba(${palette.glow}, 0.4)` }}
-      >
-        {description}
-      </p>
-    </div>
+        {/* Indent guides */}
+        {depth > 0 &&
+          Array.from({ length: depth }, (_, i) => (
+            <span
+              key={i}
+              className="tree-guide"
+              style={{ left: `${12 + i * 20 + 8}px` }}
+            />
+          ))}
+        {isFolder ? (
+          <span
+            className={`tree-chevron ${isExpanded ? "tree-chevron--open" : ""}`}
+          >
+            ›
+          </span>
+        ) : (
+          <span className="tree-file-icon" style={{ color: node.tagColor || "var(--text-dim)" }}>
+            {icon}
+          </span>
+        )}
+        <span className="flex-1 truncate">{node.name}</span>
+        {node.tag && (
+          <span
+            className="tree-tag"
+            style={{
+              background: node.tagColor
+                ? `color-mix(in srgb, ${node.tagColor} 12%, transparent)`
+                : "var(--bg-hover)",
+              color: node.tagColor || "var(--text-muted)",
+              border: `1px solid ${node.tagColor ? `color-mix(in srgb, ${node.tagColor} 20%, transparent)` : "var(--border)"}`,
+            }}
+          >
+            {node.tag}
+          </span>
+        )}
+      </button>
+      {isFolder &&
+        isExpanded &&
+        node.children?.map((child) => (
+          <TreeNode
+            key={child.name}
+            node={child}
+            path={`${path}/${child.name}`}
+            depth={depth + 1}
+            expandedFolders={expandedFolders}
+            toggleFolder={toggleFolder}
+            activeFile={activeFile}
+            openFile={openFile}
+          />
+        ))}
+    </>
   );
 }

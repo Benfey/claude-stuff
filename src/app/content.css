@@ -1,0 +1,275 @@
+/* ===== CONTENT BODY ===== */
+.content-body {
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+}
+
+.content-body .intro {
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  margin-bottom: 3rem;
+  max-width: 580px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+}
+
+.content-body .hint {
+  margin-top: 2.5rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-dim);
+  letter-spacing: 0.04em;
+}
+.content-body .hint::before {
+  content: "// ";
+  opacity: 0.5;
+}
+
+.content-body .placeholder {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-dim);
+  padding: 3rem 2rem;
+  border: 1px dashed var(--border-accent);
+  border-radius: var(--radius);
+  text-align: center;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      transparent,
+      transparent 8px,
+      rgba(var(--accent-glow), 0.01) 8px,
+      rgba(var(--accent-glow), 0.01) 16px
+    );
+}
+
+/* ===== CARD GRID ===== */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--border);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 0 0 1px var(--border);
+}
+
+.card {
+  padding: 2rem;
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--accent-glow), 0) 0%,
+    rgba(var(--accent-glow), 0.04) 100%
+  );
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.card:hover {
+  background: var(--bg-elevated);
+}
+
+.card:hover::before {
+  opacity: 1;
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(var(--accent-glow), 0.3) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.card:hover::after {
+  opacity: 1;
+}
+
+.card-icon {
+  font-size: 1.5rem;
+  margin-bottom: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+}
+
+.card h3 {
+  font-family: var(--font-heading);
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--text-primary);
+  margin-bottom: 0.5rem;
+  letter-spacing: 0.01em;
+}
+
+.card p {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  font-family: var(--font-body);
+  font-weight: 300;
+}
+
+.card:hover h3 {
+  color: var(--accent-bright);
+}
+
+/* ===== CONTACT CARDS ===== */
+.contact-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--border);
+}
+
+.contact-card {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--bg-surface);
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: all 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.contact-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.contact-card--email::before { background: var(--accent); }
+.contact-card--github::before { background: var(--text-primary); }
+.contact-card--linkedin::before { background: #0a66c2; }
+
+.contact-card:hover {
+  background: var(--bg-elevated);
+}
+
+.contact-card:hover::before {
+  opacity: 1;
+}
+
+.contact-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  font-size: 1.25rem;
+  flex-shrink: 0;
+  transition: all 0.25s ease;
+}
+
+.contact-card--email .contact-card-icon {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.contact-card--github .contact-card-icon {
+  color: var(--text-primary);
+}
+
+.contact-card--linkedin .contact-card-icon {
+  color: #0a66c2;
+}
+
+.contact-card:hover .contact-card-icon {
+  border-color: var(--accent-dim);
+  background: var(--bg-base);
+}
+
+.contact-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.contact-card-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+  margin-bottom: 2px;
+}
+
+.contact-card-value {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.2s ease;
+}
+
+.contact-card:hover .contact-card-value {
+  color: var(--text-primary);
+}
+
+.contact-card-arrow {
+  color: var(--text-dim);
+  font-size: 18px;
+  transition: all 0.25s ease;
+  flex-shrink: 0;
+}
+
+.contact-card:hover .contact-card-arrow {
+  color: var(--accent);
+  transform: translateX(4px);
+}
+
+.contact-hint {
+  margin-top: 2.5rem;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
