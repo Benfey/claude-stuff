@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./content.css";
+import "./city.css";
 
 export const metadata: Metadata = {
   title: "Anton Benfey — SRE & AI Adoption",
