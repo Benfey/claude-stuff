@@ -214,19 +214,58 @@ function layoutConstellations(fileTree: FileNode[]) {
     return { path: `M ${bestA.x} ${bestA.y} L ${bestB.x} ${bestB.y}`, length: Math.sqrt(bestDist) };
   });
 
-  // Background stars — extended area so zoom-out never hits empty space
+  // Background stars — Milky Way band distribution
+  // Diagonal band runs from top-left to bottom-right. Stars are gaussian-distributed
+  // around the band center, creating a dense powdery core that fades to sparse edges.
   const bgRng = seededRandom(42);
   const STAR_COLORS = ["var(--text-primary)", "var(--text-primary)", "var(--text-primary)",
     "color-mix(in srgb, var(--tag-sre) 40%, white)", "color-mix(in srgb, var(--accent) 30%, white)", "white"];
-  const bgStars: BgStar[] = Array.from({ length: 350 }, () => ({
-    x: -EXT + bgRng() * (VIEW_W + EXT * 2),
-    y: -EXT + bgRng() * (VIEW_H + EXT * 2),
-    r: 0.2 + bgRng() * 1.4,
-    color: STAR_COLORS[Math.floor(bgRng() * STAR_COLORS.length)],
-    opacity: 0.08 + bgRng() * 0.45,
-    twinkleDelay: bgRng() * 12,
-    twinkleDur: 3 + bgRng() * 6,
-  }));
+
+  // Box-Muller gaussian from uniform random pair
+  function gaussian(rng: () => number): number {
+    const u1 = rng(), u2 = rng();
+    return Math.sqrt(-2 * Math.log(u1 || 0.001)) * Math.cos(2 * Math.PI * u2);
+  }
+
+  // Band axis: angle ~35° from horizontal, through viewport center
+  const bandAngle = 0.6; // radians (~35°)
+  const bandCos = Math.cos(bandAngle), bandSin = Math.sin(bandAngle);
+  const bandCx = VIEW_W / 2, bandCy = VIEW_H / 2;
+
+  const bgStars: BgStar[] = [];
+
+  // Dense band stars — sub-pixel, packed tight along the band
+  for (let i = 0; i < 250; i++) {
+    // Position along band axis (uniform, extended)
+    const along = (bgRng() - 0.5) * (VIEW_W + EXT * 2) * 1.2;
+    // Position perpendicular to band (gaussian, σ ≈ 90)
+    const perp = gaussian(bgRng) * 90;
+    const x = bandCx + along * bandCos - perp * bandSin;
+    const y = bandCy + along * bandSin + perp * bandCos;
+    // Stars near band center are smaller and denser (dust), edges are bigger
+    const distFromCenter = Math.abs(perp) / 90;
+    bgStars.push({
+      x, y,
+      r: 0.15 + bgRng() * (distFromCenter < 0.5 ? 0.5 : 1.2),
+      color: STAR_COLORS[Math.floor(bgRng() * STAR_COLORS.length)],
+      opacity: 0.06 + bgRng() * (distFromCenter < 0.3 ? 0.25 : 0.4),
+      twinkleDelay: bgRng() * 12,
+      twinkleDur: 3 + bgRng() * 6,
+    });
+  }
+
+  // Scattered field stars — uniform distribution, sparser, larger
+  for (let i = 0; i < 120; i++) {
+    bgStars.push({
+      x: -EXT + bgRng() * (VIEW_W + EXT * 2),
+      y: -EXT + bgRng() * (VIEW_H + EXT * 2),
+      r: 0.3 + bgRng() * 1.4,
+      color: STAR_COLORS[Math.floor(bgRng() * STAR_COLORS.length)],
+      opacity: 0.1 + bgRng() * 0.4,
+      twinkleDelay: bgRng() * 12,
+      twinkleDur: 3 + bgRng() * 6,
+    });
+  }
 
   // Bright cross-flare stars
   const brRng = seededRandom(77);
@@ -238,15 +277,17 @@ function layoutConstellations(fileTree: FileNode[]) {
     pulseDelay: brRng() * 10,
   }));
 
-  // Ambient nebulae — background cosmic clouds
-  const nebColors = ["var(--tag-sre)", "var(--tag-ai)", "var(--tag-ops)", "var(--accent)", "var(--tag-code)"];
-  const ambientNebulae: AmbientNebula[] = Array.from({ length: 6 }, (_, i) => ({
-    x: -200 + brRng() * (VIEW_W + 400),
-    y: -200 + brRng() * (VIEW_H + 400),
-    r: 140 + brRng() * 180,
-    color: nebColors[i % nebColors.length],
-    opacity: 0.015 + brRng() * 0.025,
-  }));
+  // Ambient nebulae — positioned along/near the Milky Way band for cohesion
+  // Alternating turbulent filter (1 or 2) for visual variety
+  const ambientNebulae: AmbientNebula[] = [
+    // Core band nebulae — larger, along the diagonal
+    { x: VIEW_W * 0.2, y: VIEW_H * 0.25, r: 220, color: "var(--tag-sre)", opacity: 0.035 },
+    { x: VIEW_W * 0.55, y: VIEW_H * 0.45, r: 260, color: "var(--accent)", opacity: 0.03 },
+    { x: VIEW_W * 0.8, y: VIEW_H * 0.65, r: 200, color: "var(--tag-ai)", opacity: 0.03 },
+    // Off-band wisps — smaller, add color to sparse areas
+    { x: VIEW_W * 0.1, y: VIEW_H * 0.7, r: 160, color: "var(--tag-ops)", opacity: 0.02 },
+    { x: VIEW_W * 0.9, y: VIEW_H * 0.2, r: 150, color: "var(--tag-code)", opacity: 0.02 },
+  ];
 
   return { constellations, standalones, connections, bgStars, brightStars, ambientNebulae };
 }
@@ -564,7 +605,7 @@ export default function ConstellationMap({ fileTree, focusedId, onSelect, onClic
           <feMerge><feMergeNode in="b" /><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
 
-        {/* Multi-layer background gradient */}
+        {/* Multi-layer background gradient — band-aligned warmth */}
         <radialGradient id="bg-warmth" cx="40%" cy="35%" r="60%">
           <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.04" />
           <stop offset="50%" stopColor="var(--accent)" stopOpacity="0.015" />
@@ -573,6 +614,12 @@ export default function ConstellationMap({ fileTree, focusedId, onSelect, onClic
         <radialGradient id="bg-cool" cx="75%" cy="70%" r="50%">
           <stop offset="0%" stopColor="var(--tag-sre)" stopOpacity="0.025" />
           <stop offset="100%" stopColor="var(--tag-sre)" stopOpacity="0" />
+        </radialGradient>
+        {/* Milky Way band glow — elongated gradient along the diagonal */}
+        <radialGradient id="band-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--text-primary)" stopOpacity="0.025" />
+          <stop offset="40%" stopColor="var(--text-primary)" stopOpacity="0.012" />
+          <stop offset="100%" stopColor="var(--text-primary)" stopOpacity="0" />
         </radialGradient>
 
         <pattern id="hex-dots" width="30" height="52" patternUnits="userSpaceOnUse">
@@ -606,15 +653,17 @@ export default function ConstellationMap({ fileTree, focusedId, onSelect, onClic
       {/* Click target — extended area */}
       <rect x={-EXT} y={-EXT} width={VIEW_W + EXT * 2} height={VIEW_H + EXT * 2} fill="transparent" />
 
-      {/* ─── Layer 1: Background texture + gradients ─── */}
+      {/* ─── Layer 1: Background texture + gradients + band glow ─── */}
       <rect x={-EXT} y={-EXT} width={VIEW_W + EXT * 2} height={VIEW_H + EXT * 2} fill="url(#hex-dots)" />
       <rect x={-EXT} y={-EXT} width={VIEW_W + EXT * 2} height={VIEW_H + EXT * 2} fill="url(#bg-warmth)" />
       <rect x={-EXT} y={-EXT} width={VIEW_W + EXT * 2} height={VIEW_H + EXT * 2} fill="url(#bg-cool)" />
+      {/* Milky Way band glow — stretched ellipse along the diagonal */}
+      <ellipse cx={VIEW_W / 2} cy={VIEW_H / 2} rx={VIEW_W * 0.9} ry={VIEW_H * 0.18} fill="url(#band-glow)" transform={`rotate(34 ${VIEW_W / 2} ${VIEW_H / 2})`} />
 
-      {/* ─── Layer 2: Ambient nebulae (deep background clouds) ─── */}
+      {/* ─── Layer 2: Ambient nebulae (turbulent organic clouds on desktop) ─── */}
       <g ref={bgLayerRef}>
         {ambientNebulae.map((n, i) => (
-          <circle key={`aneb-${i}`} cx={n.x} cy={n.y} r={n.r} fill={`url(#aneb-${i})`} filter={isMobile ? undefined : "url(#nebula-blur)"} className="constellation-nebula" style={{ animationDelay: `${i * 3}s` }} />
+          <ellipse key={`aneb-${i}`} cx={n.x} cy={n.y} rx={n.r * 1.3} ry={n.r * 0.8} fill={`url(#aneb-${i})`} filter={isMobile ? undefined : "url(#nebula-blur)"} className="constellation-nebula" style={{ animationDelay: `${i * 3}s` }} />
         ))}
 
         {/* ─── Layer 3: Background star field ─── */}
